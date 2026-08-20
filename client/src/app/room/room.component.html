@@ -1,0 +1,119 @@
+<div class="room">
+  <header class="header">
+    <div class="title">
+      <strong>ساده‌چت</strong>
+      <span>اتاق: {{ room }} | نام: {{ name }}</span>
+    </div>
+    <div class="status">
+      <span class="dot" [class.ok]="connected"></span>
+      {{ connected ? (connecting ? 'در حال اتصال…' : 'متصل') : 'قطع' }}
+    </div>
+    <button class="leave" (click)="leave()">خروج</button>
+  </header>
+
+  @if (connecting) {
+    <div class="connecting">در حال اتصال به سرور…</div>
+  }
+
+  @if (error) {
+    <div class="banner error">{{ error }}</div>
+  }
+
+  @if (!connecting && connected) {
+    <main class="layout">
+      <!-- کاربران -->
+      <aside class="panel users-panel">
+        <h3>کاربران ({{ users.length + 1 }})</h3>
+        <div class="me">👤 {{ name }} <span class="tag">شما</span></div>
+        <ul>
+          @for (u of users; track u.id) {
+            <li>
+              <span class="dot" [class.ok]="u.state === 'connected'"></span>
+              {{ u.name }}
+              <span class="state">{{ u.state === 'connected' ? 'متصل' : 'در حال اتصال' }}</span>
+            </li>
+          } @empty {
+            <li class="empty">هنوز کاربر دیگری وارد نشده است</li>
+          }
+        </ul>
+      </aside>
+
+      <!-- چت -->
+      <section class="panel chat-panel">
+        <div id="messages" class="messages">
+          @for (m of messages; track $index) {
+            <div class="msg" [class.mine]="m.self">
+              <div class="msg-head">
+                <b>{{ m.self ? 'من' : m.fromName }}</b>
+                <span class="time">{{ m.time | date: 'HH:mm' }}</span>
+              </div>
+              <div class="msg-text">{{ m.text }}</div>
+            </div>
+          } @empty {
+            <div class="empty-msg">هنوز پیامی نیست. سلام کنید! 🎉</div>
+          }
+        </div>
+        <div class="chat-input">
+          <input
+            type="text"
+            [(ngModel)]="text"
+            (keyup.enter)="send()"
+            placeholder="پیام خود را بنویسید…"
+          />
+          <button (click)="send()" [disabled]="!text.trim()">ارسال</button>
+        </div>
+      </section>
+
+      <!-- ابزارها -->
+      <aside class="panel tools-panel">
+        <div class="tool-card">
+          <h3>🖥 اشتراک صفحه</h3>
+          <button (click)="toggleScreen()">
+            {{ screenShare.sharing ? 'قطع اشتراک صفحه' : 'شروع اشتراک صفحه' }}
+          </button>
+          @if (localScreenStream) {
+            <video class="preview" [srcObject]="localScreenStream" autoplay muted></video>
+          }
+          <div class="remote-videos">
+            @for (v of remoteVideos; track v.peerId) {
+              <div class="remote-video">
+                <video [srcObject]="v.stream" autoplay playsinline></video>
+                <span>صفحه: {{ v.name }}</span>
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="tool-card">
+          <h3>📁 انتقال فایل</h3>
+          <input id="file-input" type="file" (change)="onFileSelected($event)" />
+          <div class="file-row">
+            <select [(ngModel)]="fileTo">
+              <option value="all">همه کاربران</option>
+              @for (u of users; track u.id) {
+                <option [value]="u.id">{{ u.name }}</option>
+              }
+            </select>
+            <button (click)="sendFile()" [disabled]="!selectedFile">ارسال</button>
+          </div>
+          @if (selectedFile) {
+            <div class="selected-file">{{ selectedFile.name }} ({{ selectedFile.size / 1024 | number: '1.0-0' }} KB)</div>
+          }
+          <div class="transfers">
+            @for (t of transfers; track t.id) {
+              <div class="transfer">
+                <div class="transfer-head">
+                  <span>{{ t.direction === 'up' ? '⬆' : '⬇' }} {{ t.fileName }}</span>
+                  <span class="state">{{ t.status === 'done' ? 'انجام شد' : t.status === 'error' ? 'خطا' : t.progress + '%' }}</span>
+                </div>
+                <div class="bar">
+                  <div class="fill" [style.width.%]="t.progress"></div>
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+      </aside>
+    </main>
+  }
+</div>

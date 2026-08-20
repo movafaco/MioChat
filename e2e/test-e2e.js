@@ -1,0 +1,243 @@
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.join(__dirname, '..');
+const CHROME =
+  process.env.CHROME_PATH ||
+  [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+  ].find((p) => fs.existsSync(p));
+
+const WEB_PORT = 4300;
+const HOST = process.env.HOST || 'localhost';
+const SIGNAL_PORT = 8080;
+const ROOM = 'e2e-room';
+const TEST_FILE = path.join(os.tmpdir(), 'simplertc-test-file.txt');
+const DOWNLOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'simplertc-dl-'));
+
+let signalProc;
+let webServer;
+let browser;
+
+function log(msg) {
+  console.log('[e2e]', msg);
+}
+
+async function waitFor(fn, timeout = 20000, interval = 300) {
+  const start = Date.now();
+  let lastErr;
+  while (Date.now() - start < timeout) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise((r) => setTimeout(r, interval));
+  }
+  throw new Error('waitFor timeout (' + timeout + 'ms). ' + (lastErr ? lastErr.message : ''));
+}
+
+async function dumpPage(page, label) {
+  try {
+    const info = await page.evaluate(() => ({
+      url: location.href,
+      body: document.body.innerText.slice(0, 800),
+      hasLayout: !!document.querySelector('.layout'),
+      users: [...document.querySelectorAll('.users-panel li')].map((el) => el.textContent),
+      rtc: window.rtcDebug ? window.rtcDebug() : null,
+    }));
+    console.log('[e2e] DUMP ' + label + ':', JSON.stringify(info, null, 2));
+  } catch (e) {
+    console.log('[e2e] DUMP ' + label + ' failed:', e.message);
+  }
+}
+
+async function joinRoom(page, name, label) {
+  page.setDefaultTimeout(10000);
+  await page.goto(`http://${HOST}:${WEB_PORT}/`, { waitUntil: 'domcontentloaded', timeout: 15000 });
+  log(label + ' loaded home page');
+  await page.waitForSelector('button', { timeout: 10000 });
+  log(label + ' button found');
+  await page.type('input[placeholder="مثلاً: علی"]', name);
+  log(label + ' typed name');
+  await page.type('input[placeholder="مثلاً: meeting-1"]', ROOM);
+  log(label + ' typed room');
+  await waitFor(
+    () =>
+      page.evaluate(() => {
+        const btn = document.querySelector('button');
+        return !!btn && !btn.disabled;
+      }),
+    10000
+  );
+  await page.evaluate(() => {
+    const btn = document.querySelector('button');
+    if (btn) btn.click();
+  });
+  log(label + ' clicked join, waiting for room...');
+  try {
+    await waitFor(() => page.evaluate(() => document.querySelector('.layout') !== null));
+  } catch (e) {
+    await dumpPage(page, label);
+    throw e;
+  }
+  log(label + ' room UI loaded');
+}
+
+async function waitForP2p(page, peerName, label) {
+  try {
+    await waitFor(() =>
+      page.evaluate((name) => {
+        const li = [...document.querySelectorAll('.users-panel li')].find(
+          (el) => el.textContent.includes(name) && el.textContent.includes('متصل')
+        );
+        return !!li;
+      }, peerName)
+    );
+  } catch (e) {
+    await dumpPage(page, label);
+    throw e;
+  }
+  log(label + ' is P2P-connected to ' + peerName);
+}
+
+async function startAll() {
+  signalProc = spawn('node', ['index.js'], {
+    cwd: path.join(ROOT, 'server'),
+    stdio: 'inherit',
+    env: { ...process.env, DEBUG: '1' },
+  });
+  webServer = await require('./static-server')(WEB_PORT);
+
+  browser = await puppeteer.launch({
+    executablePath: CHROME,
+    headless: true,
+    timeout: 30000,
+    downloadBehavior: { policy: 'allow', downloadPath: DOWNLOAD_DIR },
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-features=WebRtcHideLocalIpsWithMdns',
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required',
+    ],
+  });
+}
+
+function stopAll() {
+  try {
+    browser?.process()?.kill();
+  } catch {}
+  try {
+    webServer?.close();
+  } catch {}
+  try {
+    signalProc?.kill();
+  } catch {}
+}
+
+process.on('exit', stopAll);
+
+function finish(code, msg) {
+  console.log('[e2e]', msg);
+  stopAll();
+  process.exit(code);
+}
+
+(async () => {
+  if (!CHROME) {
+    console.error('[e2e] Chrome not found. Set CHROME_PATH.');
+    process.exit(1);
+  }
+
+  const content = 'SimpleRTC file transfer test ' + Date.now() + '\n' + 'X'.repeat(500 * 1024);
+  fs.writeFileSync(TEST_FILE, content);
+  log('Test file ready (' + (content.length / 1024).toFixed(0) + ' KB)');
+
+  await startAll();
+  log('Servers started (web:' + WEB_PORT + ', signaling:8080)');
+
+  const ctx1 = await browser.createBrowserContext({
+    downloadBehavior: { policy: 'allow', downloadPath: DOWNLOAD_DIR },
+  });
+  const ctx2 = await browser.createBrowserContext({
+    downloadBehavior: { policy: 'allow', downloadPath: DOWNLOAD_DIR },
+  });
+  const page1 = await ctx1.newPage();
+  const page2 = await ctx2.newPage();
+  page1.on('console', (m) => console.log('[page1:console]', m.type(), m.text()));
+  page2.on('console', (m) => console.log('[page2:console]', m.type(), m.text()));
+  page1.on('pageerror', (e) => console.log('[page1:err]', e.message));
+  page2.on('pageerror', (e) => console.log('[page2:err]', e.message));
+
+  await joinRoom(page1, 'علی', 'علی');
+  await joinRoom(page2, 'سارا', 'سارا');
+
+  await waitForP2p(page1, 'سارا', 'علی');
+  await waitForP2p(page2, 'علی', 'سارا');
+  log('P2P DataChannel established in both directions');
+
+  const chatText = 'سلام سارا! این تست است';
+  await page1.click('.chat-input input');
+  await page1.type('.chat-input input', chatText);
+  await page1.keyboard.press('Enter');
+  await waitFor(() =>
+    page2.evaluate((t) => [...document.querySelectorAll('.msg-text')].some((el) => el.textContent === t), chatText)
+  );
+  log('CHAT TEST PASSED — message received on page2');
+
+  const fileInput = await page1.$('#file-input');
+  await fileInput.uploadFile(TEST_FILE);
+  await page1.click('.file-row button');
+  log('File send triggered');
+
+  try {
+    await waitFor(() =>
+      page2.evaluate(() => document.querySelectorAll('.transfers .transfer').length > 0)
+    );
+    log('page2 has transfer entries');
+    await waitFor(
+      () => page2.evaluate(() => [...document.querySelectorAll('.transfers .transfer-head')].some((el) => el.textContent.includes('انجام شد'))),
+      15000
+    );
+    log('page2 transfer completed');
+  } catch (e) {
+    await dumpPage(page2, 'page2-after-file');
+    throw e;
+  }
+
+  let receivedPath = null;
+  try {
+    await waitFor(() => {
+      const files = fs.readdirSync(DOWNLOAD_DIR).filter((f) => !f.endsWith('.crdownload'));
+      return files.length ? files[0] : null;
+    }, 15000);
+    const file = fs.readdirSync(DOWNLOAD_DIR).find((f) => !f.endsWith('.crdownload'));
+    receivedPath = path.join(DOWNLOAD_DIR, file);
+    log('Download file found: ' + file);
+  } catch (e) {
+    console.error('[e2e] No file appeared in DOWNLOAD_DIR:', DOWNLOAD_DIR);
+    await dumpPage(page2, 'page2-after-file');
+    throw e;
+  }
+
+  const received = fs.readFileSync(receivedPath, 'utf8');
+  if (received !== content) {
+    console.error('Mismatch!', { expectedLen: content.length, gotLen: received.length });
+    finish(1, 'FILE TEST FAILED');
+  }
+  log('FILE TEST PASSED — content matches exactly');
+  finish(0, 'ALL E2E TESTS PASSED');
+})().catch((e) => {
+  console.error('[e2e] FAILED:', e && e.stack ? e.stack : e);
+  finish(1, 'TEST ERROR');
+});

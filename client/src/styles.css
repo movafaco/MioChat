@@ -1,0 +1,22 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Vazirmatn', 'Segoe UI', Tahoma, 'Iranian Sans', sans-serif;
+  background: #101524;
+  color: #e8f1fa;
+}
+
+input,
+button,
+select,
+textarea {
+  font-family: inherit;
+}

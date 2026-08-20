@@ -1,0 +1,26 @@
+{
+  "name": "simplertc-server",
+  "version": "1.0.0",
+  "description": "WebRTC signaling server for simpleRTC (LAN chat / screen share / file transfer)",
+  "main": "index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "wss": "node index.js",
+    "start:https": "cross-env HTTPS=1 node index.js",
+    "cert": "node generate-cert.js",
+    "serve:https": "node https-static.js",
+    "serve:cert": "node serve-cert.js",
+    "test": "node test-signaling.js"
+  },
+  "devDependencies": {
+    "cross-env": "^7.0.3"
+  },
+  "dependencies": {
+    "selfsigned": "^5.5.0",
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "simplertc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SimpleRTC — WebRTC chat / screen share / file transfer over LAN (Angular + Node.js)",
+  "scripts": {
+    "cert": "npm run cert --prefix server",
+    "server": "npm start --prefix server",
+    "server:https": "npm run start:https --prefix server",
+    "server:test": "npm test --prefix server",
+    "serve:cert": "npm run serve:cert --prefix server",
+    "client": "npm run start --prefix client -- --host 0.0.0.0",
+    "serve:https": "npm run build --prefix client && npm run serve:https --prefix server",
+    "build": "npm run build --prefix client",
+    "test:e2e": "node e2e/test-e2e.js"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^25.8.0"
+  }
+}

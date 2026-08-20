@@ -1,0 +1,17 @@
+<div class="home">
+  <div class="card">
+    <h1>ساده‌چت</h1>
+    <p class="subtitle">چت، اشتراک صفحه و انتقال فایل روی شبکه داخلی (WebRTC)</p>
+
+    <label>نام شما</label>
+    <input type="text" [(ngModel)]="name" placeholder="مثلاً: علی" />
+
+    <label>نام اتاق</label>
+    <input type="text" [(ngModel)]="room" placeholder="مثلاً: meeting-1" />
+
+    <label>آدرس سرور سیگنالینگ</label>
+    <input type="text" [(ngModel)]="serverUrl" placeholder="wss://your-service.onrender.com" />
+
+    <button (click)="join()" [disabled]="!name.trim() || !room.trim()">ورود به اتاق</button>
+  </div>
+</div>
