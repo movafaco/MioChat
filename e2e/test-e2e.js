@@ -69,16 +69,23 @@ async function joinRoom(page, name, label) {
   log(label + ' typed name');
   await page.type('input[placeholder="مثلاً: meeting-1"]', ROOM);
   log(label + ' typed room');
+  // فیلد سرور از environment از قبل با آدرس پروداکشن پر شده؛ اول خالی می‌کنیم
+  await page.evaluate(() => {
+    const inp = document.querySelector('input[placeholder="wss://your-service.onrender.com"]');
+    if (inp) inp.value = '';
+  });
+  await page.type('input[placeholder="wss://your-service.onrender.com"]', `ws://${HOST}:${SIGNAL_PORT}`);
+  log(label + ' typed server url');
   await waitFor(
     () =>
       page.evaluate(() => {
-        const btn = document.querySelector('button');
+        const btn = document.querySelector('.home .card button');
         return !!btn && !btn.disabled;
       }),
     10000
   );
   await page.evaluate(() => {
-    const btn = document.querySelector('button');
+    const btn = document.querySelector('.home .card button');
     if (btn) btn.click();
   });
   log(label + ' clicked join, waiting for room...');
@@ -95,10 +102,10 @@ async function waitForP2p(page, peerName, label) {
   try {
     await waitFor(() =>
       page.evaluate((name) => {
-        const li = [...document.querySelectorAll('.users-panel li')].find(
-          (el) => el.textContent.includes(name) && el.textContent.includes('متصل')
-        );
-        return !!li;
+        const dbg = window.rtcDebug ? window.rtcDebug() : null;
+        const li = [...document.querySelectorAll('.users-panel li')].find((el) => el.textContent.includes(name));
+        const connected = !!dbg && dbg.peers.some((p) => p.name === name && p.connectionState === 'connected');
+        return !!li && connected;
       }, peerName)
     );
   } catch (e) {
@@ -194,6 +201,22 @@ function finish(code, msg) {
     page2.evaluate((t) => [...document.querySelectorAll('.msg-text')].some((el) => el.textContent === t), chatText)
   );
   log('CHAT TEST PASSED — message received on page2');
+
+  // DM (چت خصوصی)
+  const dmTargetValue = await page1.$eval('.chat-filter select', (s) => (s.options[1] ? s.options[1].value : ''));
+  await page1.select('.chat-filter select', dmTargetValue);
+  log('DM target selected on page1: ' + dmTargetValue);
+  const dmText = 'این پیام خصوصی است';
+  await page1.click('.chat-input input');
+  await page1.type('.chat-input input', dmText);
+  await page1.keyboard.press('Enter');
+  // صفحه۲ باید به ترد DM با کاربر خودش (option[1]) برود تا پیام دیده شود
+  const dmTargetValue2 = await page2.$eval('.chat-filter select', (s) => (s.options[1] ? s.options[1].value : ''));
+  await page2.select('.chat-filter select', dmTargetValue2);
+  await waitFor(() =>
+    page2.evaluate((t) => [...document.querySelectorAll('.msg-text')].some((el) => el.textContent === t), dmText)
+  );
+  log('DM TEST PASSED — private message received on page2');
 
   const fileInput = await page1.$('#file-input');
   await fileInput.uploadFile(TEST_FILE);

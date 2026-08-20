@@ -10,12 +10,20 @@ export interface IncomingMessage {
   msg: DcMessage;
 }
 
+interface PeerMeta {
+  pc: RTCPeerConnection;
+  makingOffer: boolean;
+  ignoreOffer: boolean;
+  isSettingRemoteAnswerPending: boolean;
+  isPolite: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class PeerService {
   private readonly signaling = inject(SignalingService);
   private readonly zone = inject(NgZone);
 
-  private peers = new Map<string, RTCPeerConnection>();
+  private peers = new Map<string, PeerMeta>();
   private channels = new Map<string, RTCDataChannel>();
   private users = new Map<string, UserInfo>();
 
@@ -37,7 +45,7 @@ export class PeerService {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      ...(environment.turn
+      ...(environment.turn?.urls
         ? [
             {
               urls: environment.turn.urls,
@@ -60,18 +68,17 @@ export class PeerService {
   private debugState() {
     return {
       states: [...this.statesSubject.value.entries()],
-      peers: [...this.peers.entries()].map(([id, pc]) => ({
+      peers: [...this.peers.entries()].map(([id, meta]) => ({
         id,
         name: this.users.get(id)?.name,
-        connectionState: pc.connectionState,
-        iceConnectionState: pc.iceConnectionState,
-        iceGatheringState: pc.iceGatheringState,
-        signalingState: pc.signalingState,
+        connectionState: meta.pc.connectionState,
+        iceConnectionState: meta.pc.iceConnectionState,
+        iceGatheringState: meta.pc.iceGatheringState,
+        signalingState: meta.pc.signalingState,
       })),
     };
   }
 
-  /** سرور «joined» را با لیست کاربران فرستاد؛ برای همه به جز خودم اتصال را شروع می‌کنیم */
   private handleSignaling(msg: any) {
     switch (msg.type) {
       case 'joined': {
@@ -80,16 +87,14 @@ export class PeerService {
         this.room = msg.room;
         for (const u of msg.users) {
           this.users.set(u.id, { ...u, online: true });
+          if (u.id !== this.myId) this.ensurePeer(u.id, u.name);
         }
         this.emitUsers();
-        for (const u of msg.users) {
-          if (u.id !== this.myId) this.ensurePeer(u.id, u.name, true);
-        }
         break;
       }
       case 'user-joined': {
-        // کاربر جدید به همه اتصال برقرار می‌کند، پس فقط نامش را ذخیره می‌کنیم
         this.users.set(msg.user.id, { ...msg.user, online: true, lastSeen: Date.now() });
+        this.ensurePeer(msg.user.id, msg.user.name);
         this.emitUsers();
         break;
       }
@@ -113,37 +118,52 @@ export class PeerService {
         break;
       }
       case 'offer': {
-        const polite = this.isInitiator(this.peers.get(msg.from));
-        this.ensurePeer(msg.from, msg.fromName, false);
-        const pc = this.peers.get(msg.from)!;
-        pc.setRemoteDescription(msg.sdp as RTCSessionDescriptionInit)
-          .then(() => pc.createAnswer())
-          .then((answer) => pc.setLocalDescription(answer))
-          .then(() => this.sendSignal('answer', msg.from, { sdp: pc.localDescription }))
-          .catch((err) => console.error('offer error', err));
+        this.ensurePeer(msg.from, msg.fromName);
+        const meta = this.peers.get(msg.from)!;
+        const offerCollision = meta.makingOffer || meta.pc.signalingState !== 'stable';
+        meta.ignoreOffer = !meta.isPolite && offerCollision;
+        if (meta.ignoreOffer) return;
+        meta.isSettingRemoteAnswerPending = true;
+        meta.pc
+          .setRemoteDescription(msg.sdp as RTCSessionDescriptionInit)
+          .then(() => meta.pc.createAnswer())
+          .then((answer) => meta.pc.setLocalDescription(answer))
+          .then(() => this.sendSignal('answer', msg.from, { sdp: meta.pc.localDescription }))
+          .catch((err) => console.error('offer error', err))
+          .finally(() => {
+            meta.isSettingRemoteAnswerPending = false;
+          });
         break;
       }
       case 'answer': {
-        this.peers.get(msg.from)?.setRemoteDescription(msg.sdp as RTCSessionDescriptionInit).catch((err) => console.error(err));
+        const meta = this.peers.get(msg.from);
+        if (!meta) return;
+        meta.isSettingRemoteAnswerPending = false;
+        if (meta.pc.signalingState === 'stable') return;
+        meta.pc.setRemoteDescription(msg.sdp as RTCSessionDescriptionInit).catch((err) => console.error(err));
         break;
       }
       case 'ice': {
-        const pc = this.peers.get(msg.from);
-        if (!pc || !msg.candidate) return;
-        pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch((err) => console.error(err));
+        const meta = this.peers.get(msg.from);
+        if (!meta || !msg.candidate) return;
+        meta.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch((err) => console.error(err));
         break;
       }
     }
   }
 
-  private isInitiator(pc?: RTCPeerConnection): boolean {
-    return pc?.getTransceivers()?.some((t) => t.receiver?.track?.kind === 'audio' || t.receiver?.track?.kind === 'video') ?? false;
-  }
-
-  private ensurePeer(id: string, name: string, initiator: boolean) {
+  /** یک peer با perfect negotiation بساز؛ طرف با id کوچک‌تر دیتاچنل را می‌سازد */
+  private ensurePeer(id: string, name: string) {
     if (this.peers.has(id)) return;
     const pc = new RTCPeerConnection(this.iceConfig);
-    this.peers.set(id, pc);
+    const meta: PeerMeta = {
+      pc,
+      makingOffer: false,
+      ignoreOffer: false,
+      isSettingRemoteAnswerPending: false,
+      isPolite: this.myId > id,
+    };
+    this.peers.set(id, meta);
     this.users.set(id, { id, name, online: true, lastSeen: Date.now() });
 
     pc.onicecandidate = (e) => {
@@ -163,24 +183,28 @@ export class PeerService {
     pc.ondatachannel = (e) => this.zone.run(() => this.setupChannel(id, e.channel));
     pc.onnegotiationneeded = () => this.zone.run(() => this.negotiate(id));
 
-    if (initiator) {
+    // فقط طرف با id کوچک‌تر دیتاچنل را می‌سازد؛ offer اولیه توسط negotiationneeded ارسال می‌شود
+    if (this.myId < id) {
       const ch = pc.createDataChannel('rtc-chat', { ordered: true });
       this.setupChannel(id, ch);
     }
-    this.negotiate(id);
   }
 
-  /** perfect negotiation: فقط وقتی signalingState stable است offer جدید بفرست */
+  /** perfect negotiation: offer فقط وقتی stable است و درگیر offer دیگری نیستیم */
   private async negotiate(id: string) {
-    const pc = this.peers.get(id);
-    if (!pc || pc.signalingState !== 'stable') return;
+    const meta = this.peers.get(id);
+    if (!meta) return;
+    if (meta.pc.signalingState !== 'stable' || meta.makingOffer) return;
     try {
-      await pc.setLocalDescription();
-      if (pc.localDescription?.type === 'offer') {
-        this.sendSignal('offer', id, { sdp: pc.localDescription });
+      meta.makingOffer = true;
+      await meta.pc.setLocalDescription();
+      if (meta.pc.localDescription?.type === 'offer') {
+        this.sendSignal('offer', id, { sdp: meta.pc.localDescription });
       }
     } catch (err) {
       console.error('negotiation error', err);
+    } finally {
+      meta.makingOffer = false;
     }
   }
 
@@ -206,10 +230,10 @@ export class PeerService {
   }
 
   private updateState(id: string) {
-    const pc = this.peers.get(id);
-    if (!pc) return;
+    const meta = this.peers.get(id);
+    if (!meta) return;
     const states = new Map(this.statesSubject.value);
-    states.set(id, pc.connectionState);
+    states.set(id, meta.pc.connectionState);
     this.statesSubject.next(states);
   }
 
@@ -219,9 +243,9 @@ export class PeerService {
 
   private removePeer(id: string) {
     this.channels.delete(id);
-    const pc = this.peers.get(id);
-    if (pc) {
-      pc.close();
+    const meta = this.peers.get(id);
+    if (meta) {
+      meta.pc.close();
       this.peers.delete(id);
     }
     const states = new Map(this.statesSubject.value);
@@ -258,14 +282,14 @@ export class PeerService {
   }
 
   forEachPeer(cb: (pc: RTCPeerConnection, id: string) => void) {
-    for (const [id, pc] of this.peers) {
-      cb(pc, id);
+    for (const [id, meta] of this.peers) {
+      cb(meta.pc, id);
     }
   }
 
   leave() {
     this.signaling.send({ type: 'leave' });
-    for (const pc of this.peers.values()) pc.close();
+    for (const meta of this.peers.values()) meta.pc.close();
     this.peers.clear();
     this.channels.clear();
     this.users.clear();

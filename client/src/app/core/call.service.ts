@@ -53,7 +53,7 @@ export class CallService {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      ...(environment.turn
+      ...(environment.turn?.urls
         ? [
             {
               urls: environment.turn.urls,
