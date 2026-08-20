@@ -1,8 +1,8 @@
 export const environment = {
   production: true,
   /**
-   * آدرس سرور سیگنالینگ در پروداکشن (بعد از ساخت سرویس روی Render آن را بگذارید):
-   * wss://<your-service>.onrender.com
+   * آدرس سرور سیگنالینگ Cloudflare Worker:
+   * wss://simplertc-signaling.<your-subdomain>.workers.dev
    */
-  signalingUrl: '',
+  signalingUrl: 'wss://simplertc-signaling.<your-subdomain>.workers.dev',
 };

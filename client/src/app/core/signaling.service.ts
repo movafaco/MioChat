@@ -28,7 +28,9 @@ export class SignalingService {
       this.disconnect();
       let ws: WebSocket;
       try {
-        ws = new WebSocket(url);
+        const wsUrl = new URL(url, location.origin);
+        wsUrl.searchParams.set('room', room);
+        ws = new WebSocket(wsUrl.toString());
       } catch (e) {
         reject(e as Error);
         return;
