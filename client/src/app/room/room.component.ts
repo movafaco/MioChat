@@ -8,6 +8,7 @@ import { PeerService } from '../core/peer.service';
 import { ChatService } from '../core/chat.service';
 import { FileTransferService } from '../core/file-transfer.service';
 import { ScreenShareService } from '../core/screen-share.service';
+import { CallService, CallerInfo, CallStatus } from '../core/call.service';
 import { ChatEntry, Transfer, UserInfo } from '../models/models';
 
 @Directive({ selector: 'video[srcObject]', standalone: true })
@@ -44,6 +45,7 @@ export class RoomComponent implements OnInit, OnDestroy {
   private readonly chat = inject(ChatService);
   private readonly fileTransfer = inject(FileTransferService);
   readonly screenShare = inject(ScreenShareService);
+  readonly call = inject(CallService);
 
   name = '';
   room = '';
@@ -60,6 +62,12 @@ export class RoomComponent implements OnInit, OnDestroy {
   localScreenStream: MediaStream | null = null;
   fileTo = 'all';
   selectedFile: File | null = null;
+
+  callStatus: CallStatus = 'idle';
+  caller: CallerInfo | null = null;
+  localCallStream: MediaStream | null = null;
+  remoteCallStream: MediaStream | null = null;
+  callError = '';
 
   private subs: Subscription[] = [];
 
@@ -115,6 +123,23 @@ export class RoomComponent implements OnInit, OnDestroy {
     this.subs.push(
       this.screenShare.sharing$.subscribe((s) => {
         if (!s) this.localScreenStream = null;
+      })
+    );
+    this.subs.push(
+      this.call.status$.subscribe((s) => {
+        this.callStatus = s;
+      })
+    );
+    this.subs.push(
+      this.call.info$.subscribe((c) => {
+        this.caller = c;
+      })
+    );
+    this.subs.push(this.call.local$.subscribe((s) => (this.localCallStream = s)));
+    this.subs.push(this.call.remote$.subscribe((s) => (this.remoteCallStream = s)));
+    this.subs.push(
+      this.call.error$.subscribe((e) => {
+        this.error = e;
       })
     );
 
@@ -179,8 +204,37 @@ export class RoomComponent implements OnInit, OnDestroy {
     }
   }
 
+  startCall(target: RoomUser, mode: 'audio' | 'video') {
+    this.error = '';
+    this.callError = '';
+    if (!target || target.id === this.peer.myId) return;
+    this.call.call({ id: target.id, name: target.name }, mode).catch(() => {
+      this.error = 'خطا در شروع تماس';
+    });
+  }
+
+  acceptCall() {
+    this.callError = '';
+    this.call.accept();
+  }
+
+  rejectCall() {
+    this.callError = '';
+    this.call.reject();
+  }
+
+  hangupCall() {
+    this.callError = '';
+    this.call.hangup();
+  }
+
+  callBusy() {
+    return this.callStatus !== 'idle';
+  }
+
   leave() {
     this.screenShare.stop();
+    this.call.hangup();
     this.peer.leave();
     this.signaling.disconnect();
     this.chat.reset();
@@ -191,6 +245,7 @@ export class RoomComponent implements OnInit, OnDestroy {
   ngOnDestroy() {
     this.subs.forEach((s) => s.unsubscribe());
     this.screenShare.stop();
+    this.call.hangup();
     this.peer.leave();
     this.signaling.disconnect();
   }

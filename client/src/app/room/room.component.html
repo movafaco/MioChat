@@ -31,6 +31,24 @@
               <span class="dot" [class.ok]="u.state === 'connected'"></span>
               {{ u.name }}
               <span class="state">{{ u.state === 'connected' ? 'متصل' : 'در حال اتصال' }}</span>
+              <div class="call-btns">
+                <button
+                  class="call-btn"
+                  title="تماس صوتی"
+                  [disabled]="callBusy()"
+                  (click)="startCall(u, 'audio')"
+                >
+                  📞
+                </button>
+                <button
+                  class="call-btn"
+                  title="تماس تصویری"
+                  [disabled]="callBusy()"
+                  (click)="startCall(u, 'video')"
+                >
+                  📹
+                </button>
+              </div>
             </li>
           } @empty {
             <li class="empty">هنوز کاربر دیگری وارد نشده است</li>
@@ -115,5 +133,48 @@
         </div>
       </aside>
     </main>
+  }
+
+  <!-- تماس صوتی/تصویری -->
+  @if (callStatus !== 'idle') {
+    <div class="call-overlay">
+      <div class="call-window">
+        @if (callStatus === 'outgoing') {
+          <div class="call-info">
+            <div class="call-icon">📞</div>
+            <div class="call-name">{{ caller?.name }}</div>
+            <div class="call-state">در حال برقراری تماس…</div>
+            <button class="hangup" (click)="hangupCall()">قطع</button>
+          </div>
+        }
+
+        @if (callStatus === 'incoming') {
+          <div class="call-info">
+            <div class="call-icon">{{ caller?.mode === 'video' ? '📹' : '📞' }}</div>
+            <div class="call-name">{{ caller?.name }}</div>
+            <div class="call-state">تماس {{ caller?.mode === 'video' ? 'تصویری' : 'صوتی' }} ورودی…</div>
+            <div class="call-actions">
+              <button class="accept" (click)="acceptCall()">پاسخ</button>
+              <button class="hangup" (click)="rejectCall()">رد</button>
+            </div>
+          </div>
+        }
+
+        @if (callStatus === 'active') {
+          <div class="call-active">
+            @if (caller?.mode === 'video' && remoteCallStream) {
+              <video class="remote-video-call" [srcObject]="remoteCallStream" autoplay playsinline></video>
+            } @else {
+              <div class="call-icon-big">📞</div>
+            }
+            <div class="call-name">{{ caller?.name }}</div>
+            @if (caller?.mode === 'video' && localCallStream) {
+              <video class="local-video-call" [srcObject]="localCallStream" autoplay playsinline muted></video>
+            }
+            <button class="hangup" (click)="hangupCall()">پایان تماس</button>
+          </div>
+        }
+      </div>
+    </div>
   }
 </div>
