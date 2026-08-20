@@ -2,6 +2,7 @@ import { Injectable, inject, NgZone } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { SignalingService } from './signaling.service';
 import { UserInfo, DcMessage } from '../models/models';
+import { environment } from '../../environments/environment';
 
 export interface IncomingMessage {
   from: string;
@@ -33,7 +34,19 @@ export class PeerService {
   readonly users$ = this.usersSubject.asObservable();
 
   private readonly iceConfig: RTCConfiguration = {
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      ...(environment.turn
+        ? [
+            {
+              urls: environment.turn.urls,
+              username: environment.turn.username,
+              credential: environment.turn.credential,
+            } as RTCIceServer,
+          ]
+        : []),
+    ],
   };
 
   constructor() {
@@ -65,7 +78,9 @@ export class PeerService {
         this.myId = msg.user.id;
         this.myName = msg.user.name;
         this.room = msg.room;
-        for (const u of msg.users) this.users.set(u.id, u);
+        for (const u of msg.users) {
+          this.users.set(u.id, { ...u, online: true });
+        }
         this.emitUsers();
         for (const u of msg.users) {
           if (u.id !== this.myId) this.ensurePeer(u.id, u.name, true);
@@ -74,17 +89,31 @@ export class PeerService {
       }
       case 'user-joined': {
         // کاربر جدید به همه اتصال برقرار می‌کند، پس فقط نامش را ذخیره می‌کنیم
-        this.users.set(msg.user.id, msg.user);
+        this.users.set(msg.user.id, { ...msg.user, online: true, lastSeen: Date.now() });
         this.emitUsers();
         break;
       }
       case 'user-left': {
         this.removePeer(msg.user);
-        this.users.delete(msg.user);
+        const u = this.users.get(msg.user);
+        if (u) {
+          u.online = false;
+          u.lastSeen = msg.at ?? Date.now();
+        }
         this.emitUsers();
         break;
       }
+      case 'presence': {
+        const u = this.users.get(msg.user);
+        if (u) {
+          u.online = Boolean(msg.online);
+          u.lastSeen = msg.at ?? Date.now();
+          this.emitUsers();
+        }
+        break;
+      }
       case 'offer': {
+        const polite = this.isInitiator(this.peers.get(msg.from));
         this.ensurePeer(msg.from, msg.fromName, false);
         const pc = this.peers.get(msg.from)!;
         pc.setRemoteDescription(msg.sdp as RTCSessionDescriptionInit)
@@ -107,11 +136,15 @@ export class PeerService {
     }
   }
 
+  private isInitiator(pc?: RTCPeerConnection): boolean {
+    return pc?.getTransceivers()?.some((t) => t.receiver?.track?.kind === 'audio' || t.receiver?.track?.kind === 'video') ?? false;
+  }
+
   private ensurePeer(id: string, name: string, initiator: boolean) {
     if (this.peers.has(id)) return;
     const pc = new RTCPeerConnection(this.iceConfig);
     this.peers.set(id, pc);
-    this.users.set(id, { id, name });
+    this.users.set(id, { id, name, online: true, lastSeen: Date.now() });
 
     pc.onicecandidate = (e) => {
       if (e.candidate) {
@@ -133,11 +166,11 @@ export class PeerService {
     if (initiator) {
       const ch = pc.createDataChannel('rtc-chat', { ordered: true });
       this.setupChannel(id, ch);
-      this.negotiate(id);
     }
+    this.negotiate(id);
   }
 
-  /** ایجاد offer جدید؛ هم برای اتصال اولیه و هم برای renegotiation بعد از add/removeTrack */
+  /** perfect negotiation: فقط وقتی signalingState stable است offer جدید بفرست */
   private async negotiate(id: string) {
     const pc = this.peers.get(id);
     if (!pc || pc.signalingState !== 'stable') return;

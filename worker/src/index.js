@@ -50,7 +50,7 @@ export class RoomObject {
     switch (msg.type) {
       case 'join': {
         server.name = String(msg.name || 'anonymous').slice(0, 40);
-        const joined = { id: server.userId, name: server.name };
+        const joined = { id: server.userId, name: server.name, online: true, lastSeen: Date.now() };
         for (const ws of this.members.keys()) {
           if (ws !== server) ws.send(JSON.stringify({ type: 'user-joined', user: joined }));
         }
@@ -66,6 +66,25 @@ export class RoomObject {
 
       case 'leave': {
         this.remove(server);
+        break;
+      }
+
+      case 'ping': {
+        server.send(JSON.stringify({ type: 'pong' }));
+        break;
+      }
+
+      case 'presence': {
+        const member = this.members.get(server);
+        if (member) {
+          member.online = Boolean(msg.online);
+          member.lastSeen = Date.now();
+          for (const ws of this.members.keys()) {
+            if (ws !== server) {
+              ws.send(JSON.stringify({ type: 'presence', user: member.id, online: member.online, at: member.lastSeen }));
+            }
+          }
+        }
         break;
       }
 
@@ -100,8 +119,9 @@ export class RoomObject {
     const member = this.members.get(server);
     if (!member) return;
     this.members.delete(server);
+    const at = Date.now();
     for (const ws of this.members.keys()) {
-      ws.send(JSON.stringify({ type: 'user-left', user: member.id }));
+      ws.send(JSON.stringify({ type: 'user-left', user: member.id, at }));
     }
   }
 }

@@ -16,6 +16,11 @@ export interface SignalingState {
 export class SignalingService {
   private ws?: WebSocket;
   private connected = false;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private reconnectAttempts = 0;
+  private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private readonly heartbeatInterval = 15000;
+  private readonly maxReconnectAttempts = 8;
 
   private readonly messagesSubject = new Subject<any>();
   private readonly stateSubject = new Subject<SignalingState>();
@@ -26,46 +31,95 @@ export class SignalingService {
   connect(url: string, name: string, room: string): Promise<MyInfo> {
     return new Promise<MyInfo>((resolve, reject) => {
       this.disconnect();
-      let ws: WebSocket;
+      this.reconnectAttempts = 0;
+      this.open(url, name, room, resolve, reject);
+    });
+  }
+
+  private open(
+    url: string,
+    name: string,
+    room: string,
+    resolve: (info: MyInfo) => void,
+    reject: (err: Error) => void
+  ) {
+    let ws: WebSocket;
+    try {
+      const wsUrl = new URL(url, location.origin);
+      wsUrl.searchParams.set('room', room);
+      ws = new WebSocket(wsUrl.toString());
+    } catch (e) {
+      reject(e as Error);
+      return;
+    }
+    this.ws = ws;
+    let joined = false;
+
+    ws.onopen = () => {
+      this.connected = true;
+      this.reconnectAttempts = 0;
+      this.stateSubject.next({ connected: true });
+      this.send({ type: 'join', room, name });
+      this.startHeartbeat();
+    };
+
+    ws.onmessage = (e) => {
+      let msg: any;
       try {
-        const wsUrl = new URL(url, location.origin);
-        wsUrl.searchParams.set('room', room);
-        ws = new WebSocket(wsUrl.toString());
-      } catch (e) {
-        reject(e as Error);
+        msg = JSON.parse(e.data);
+      } catch {
         return;
       }
-      this.ws = ws;
+      if (msg.type === 'pong') {
+        return;
+      }
+      if (msg.type === 'joined') {
+        joined = true;
+        resolve({ id: msg.user.id, name: msg.user.name, room: msg.room });
+      }
+      this.messagesSubject.next(msg);
+    };
 
-      ws.onopen = () => {
-        this.connected = true;
-        this.stateSubject.next({ connected: true });
-        this.send({ type: 'join', room, name });
-      };
-
-      ws.onmessage = (e) => {
-        let msg: any;
-        try {
-          msg = JSON.parse(e.data);
-        } catch {
-          return;
-        }
-        if (msg.type === 'joined') {
-          resolve({ id: msg.user.id, name: msg.user.name, room: msg.room });
-        }
-        this.messagesSubject.next(msg);
-      };
-
-      ws.onerror = () => {
+    ws.onerror = () => {
+      if (!joined) {
         this.connected = false;
         this.stateSubject.next({ connected: false, error: 'اتصال به سرور سیگنالینگ برقرار نشد' });
-      };
+        reject(new Error('اتصال به سرور سیگنالینگ برقرار نشد'));
+      }
+    };
 
-      ws.onclose = () => {
-        this.connected = false;
-        this.stateSubject.next({ connected: false });
-      };
-    });
+    ws.onclose = () => {
+      const wasConnected = this.connected;
+      this.connected = false;
+      this.stopHeartbeat();
+      this.stateSubject.next({ connected: false });
+      if (wasConnected) {
+        this.scheduleReconnect(url, name, room);
+      }
+    };
+  }
+
+  private scheduleReconnect(url: string, name: string, room: string) {
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) return;
+    const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 15000);
+    this.reconnectAttempts++;
+    this.reconnectTimer = setTimeout(() => {
+      this.open(url, name, room, () => {}, () => {});
+    }, delay);
+  }
+
+  private startHeartbeat() {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, this.heartbeatInterval);
+  }
+
+  private stopHeartbeat() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = undefined;
   }
 
   send(msg: any) {
@@ -75,6 +129,9 @@ export class SignalingService {
   }
 
   disconnect() {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    this.stopHeartbeat();
     if (this.ws) {
       this.ws.close();
       this.ws = undefined;

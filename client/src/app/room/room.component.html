@@ -5,6 +5,9 @@
       <span>اتاق: {{ room }} | نام: {{ name }}</span>
     </div>
     <div class="status">
+      <button class="theme-btn" (click)="theme.toggle()" title="تغییر حالت شب/روز">
+        {{ theme.theme === 'dark' ? '🌙' : '☀️' }}
+      </button>
       <span class="dot" [class.ok]="connected"></span>
       {{ connected ? (connecting ? 'در حال اتصال…' : 'متصل') : 'قطع' }}
     </div>
@@ -28,9 +31,9 @@
         <ul>
           @for (u of users; track u.id) {
             <li>
-              <span class="dot" [class.ok]="u.state === 'connected'"></span>
+              <span class="dot" [class.ok]="u.online"></span>
               {{ u.name }}
-              <span class="state">{{ u.state === 'connected' ? 'متصل' : 'در حال اتصال' }}</span>
+              <span class="state" [class.online]="u.online">{{ lastSeenLabel(u) }}</span>
               <div class="call-btns">
                 <button
                   class="call-btn"
@@ -58,14 +61,52 @@
 
       <!-- چت -->
       <section class="panel chat-panel">
+        <div class="chat-filter">
+          <select [(ngModel)]="chatTarget" (ngModelChange)="onChatTargetChange()">
+            <option value="all">اتاق (همه)</option>
+            @for (u of users; track u.id) {
+              <option [value]="u.id">شخصی: {{ u.name }}</option>
+            }
+          </select>
+          @if (chatTarget !== 'all') {
+            <button class="filter-btn" (click)="chatTarget = 'all'; onChatTargetChange()">بازگشت به اتاق</button>
+          }
+        </div>
+
+        @if (showStickers) {
+          <div class="sticker-bar">
+            @for (s of stickerList; track s) {
+              <button class="sticker-btn" (click)="sendSticker(s)">{{ s }}</button>
+            }
+          </div>
+        }
+
         <div id="messages" class="messages">
-          @for (m of messages; track $index) {
-            <div class="msg" [class.mine]="m.self">
+          @for (m of messages; track m.id) {
+            <div class="msg" [class.mine]="m.self" [class.dm]="m.to && m.to !== 'all'">
               <div class="msg-head">
                 <b>{{ m.self ? 'من' : m.fromName }}</b>
                 <span class="time">{{ m.time | date: 'HH:mm' }}</span>
               </div>
-              <div class="msg-text">{{ m.text }}</div>
+              @if (m.emoji) {
+                <div class="msg-sticker">{{ m.emoji }}</div>
+              } @else {
+                <div class="msg-text">{{ m.text }}</div>
+              }
+              @if (m.reactions && reactionKeys(m).length) {
+                <div class="msg-reactions">
+                  @for (r of reactionKeys(m); track r) {
+                    <button class="reaction-chip" [class.active]="r === '👍'" (click)="react(m.id, r)">
+                      {{ r }} {{ m.reactions![r].length }}
+                    </button>
+                  }
+                </div>
+              }
+              <div class="msg-reactions">
+                @for (re of ['👍', '❤️', '😂', '😮']; track re) {
+                  <button class="reaction-chip" (click)="react(m.id, re)">{{ re }}</button>
+                }
+              </div>
             </div>
           } @empty {
             <div class="empty-msg">هنوز پیامی نیست. سلام کنید! 🎉</div>
@@ -78,6 +119,15 @@
             (keyup.enter)="send()"
             placeholder="پیام خود را بنویسید…"
           />
+          <button class="icon-btn" title="استیکر" (click)="showStickers = !showStickers">😀</button>
+          <button
+            class="icon-btn"
+            title="تبدیل صدا به متن"
+            [disabled]="!!recognition"
+            (click)="recognition ? stopVoice() : startVoice()"
+          >
+            🎤
+          </button>
           <button (click)="send()" [disabled]="!text.trim()">ارسال</button>
         </div>
       </section>
@@ -85,9 +135,29 @@
       <!-- ابزارها -->
       <aside class="panel tools-panel">
         <div class="tool-card">
+          <h3>🎨 تم</h3>
+          <button class="theme-btn" (click)="theme.toggle()">
+            {{ theme.theme === 'dark' ? '🌙 حالت شب' : '☀️ حالت روز' }}
+          </button>
+          <div class="accent-picker">
+            @for (a of accentList; track a) {
+              <button
+                class="accent-swatch"
+                [class.active]="theme.accent === a"
+                [style.background]="a"
+                (click)="theme.setAccent(a)"
+              ></button>
+            }
+          </div>
+        </div>
+
+        <div class="tool-card">
           <h3>🖥 اشتراک صفحه</h3>
           <button (click)="toggleScreen()">
-            {{ screenShare.sharing ? 'قطع اشتراک صفحه' : 'شروع اشتراک صفحه' }}
+            {{ screenShare.sharing ? 'قطع اشتراک صفحه' : 'اشتراک کل صفحه' }}
+          </button>
+          <button (click)="shareTab()">
+            {{ screenShare.sharing ? 'قطع' : 'اشتراک تب/پنجره خاص' }}
           </button>
           @if (localScreenStream) {
             <video class="preview" [srcObject]="localScreenStream" autoplay muted></video>
@@ -100,6 +170,11 @@
               </div>
             }
           </div>
+        </div>
+
+        <div class="tool-card">
+          <h3>✏️ وایت‌برد مشترک</h3>
+          <button (click)="openWb()">باز کردن وایت‌برد</button>
         </div>
 
         <div class="tool-card">
@@ -144,7 +219,9 @@
             <div class="call-icon">📞</div>
             <div class="call-name">{{ caller?.name }}</div>
             <div class="call-state">در حال برقراری تماس…</div>
-            <button class="hangup" (click)="hangupCall()">قطع</button>
+            <div class="call-actions">
+              <button class="hangup" (click)="hangupCall()">قطع</button>
+            </div>
           </div>
         }
 
@@ -171,9 +248,34 @@
             @if (caller?.mode === 'video' && localCallStream) {
               <video class="local-video-call" [srcObject]="localCallStream" autoplay playsinline muted></video>
             }
-            <button class="hangup" (click)="hangupCall()">پایان تماس</button>
+            <div class="call-actions">
+              <button class="accept" (click)="toggleMute()">{{ micMuted ? '🔇 بی‌صدا' : '🎙 فعال' }}</button>
+              <button class="hangup" (click)="toggleBoost()">{{ audioBoost ? '🔊 تقویت' : '🔉 عادی' }}</button>
+              <button class="hangup" (click)="hangupCall()">پایان تماس</button>
+            </div>
           </div>
         }
+      </div>
+    </div>
+  }
+
+  <!-- وایت‌برد -->
+  @if (wbOpen) {
+    <div class="wb-overlay">
+      <div class="wb-window">
+        <div class="wb-toolbar">
+          <input type="color" [(ngModel)]="wbColor" title="رنگ قلم" />
+          <input type="range" min="1" max="20" [(ngModel)]="wbWidth" title="ضخامت قلم" />
+          <button class="icon-btn" (click)="wbClear()">🧹 پاک کردن</button>
+          <button class="leave" (click)="closeWb()">بستن</button>
+        </div>
+        <canvas
+          id="wb-canvas"
+          class="wb-canvas"
+          (pointerdown)="wbPointerDown($event)"
+          (pointermove)="wbPointerMove($event)"
+          (pointerup)="wbPointerUp($event)"
+        ></canvas>
       </div>
     </div>
   }

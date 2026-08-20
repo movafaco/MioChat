@@ -21,6 +21,12 @@ export class ScreenShareService {
       throw new Error('مرورگر شما از اشتراک صفحه پشتیبانی نمی‌کند');
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    this.setStream(stream);
+    return stream;
+  }
+
+  /** برای shareTab که خودش getDisplayMedia را با تنظیمات دلخواه صدا می‌زند */
+  setStream(stream: MediaStream) {
     this.localStream = stream;
     this.stateSubject.next(true);
 
@@ -31,7 +37,6 @@ export class ScreenShareService {
       this.senders.set(id, pc.addTrack(videoTrack, stream));
     });
     this.peer.broadcast({ kind: 'screen-state', sharing: true });
-    return stream;
   }
 
   stop() {

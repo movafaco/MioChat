@@ -1,7 +1,12 @@
 <div class="home">
+  <div class="theme-toggle">
+    <button class="theme-btn" (click)="theme.toggle()" title="تغییر حالت شب/روز">
+      {{ theme.theme === 'dark' ? '🌙' : '☀️' }}
+    </button>
+  </div>
   <div class="card">
     <h1>ساده‌چت</h1>
-    <p class="subtitle">چت، اشتراک صفحه و انتقال فایل روی شبکه داخلی (WebRTC)</p>
+    <p class="subtitle">چت، تماس، اشتراک صفحه و انتقال فایل روی WebRTC</p>
 
     <label>نام شما</label>
     <input type="text" [(ngModel)]="name" placeholder="مثلاً: علی" />

@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { SignalingService } from './signaling.service';
 import { UserInfo, uid } from '../models/models';
+import { environment } from '../../environments/environment';
 
 export type CallMode = 'audio' | 'video';
 export type CallStatus = 'idle' | 'outgoing' | 'incoming' | 'active';
@@ -22,6 +23,8 @@ export class CallService {
   private readonly remoteSubject = new BehaviorSubject<MediaStream | null>(null);
   private readonly infoSubject = new BehaviorSubject<CallerInfo | null>(null);
   private readonly errorSubject = new Subject<string>();
+  private readonly mutedSubject = new BehaviorSubject<boolean>(false);
+  private readonly boostSubject = new BehaviorSubject<boolean>(false);
 
   readonly status$ = this.statusSubject.asObservable();
   readonly incoming$ = this.incomingSubject.asObservable();
@@ -29,6 +32,8 @@ export class CallService {
   readonly remote$ = this.remoteSubject.asObservable();
   readonly info$ = this.infoSubject.asObservable();
   readonly error$ = this.errorSubject.asObservable();
+  readonly muted$ = this.mutedSubject.asObservable();
+  readonly boost$ = this.boostSubject.asObservable();
 
   private pc?: RTCPeerConnection;
   private localStream?: MediaStream;
@@ -38,8 +43,26 @@ export class CallService {
   private mode: CallMode = 'audio';
   private pendingCandidates: RTCIceCandidateInit[] = [];
 
+  /** perfect negotiation flags */
+  private makingOffer = false;
+  private ignoreOffer = false;
+  private isSettingRemoteAnswerPending = false;
+  private isPolite = false;
+
   private readonly iceConfig: RTCConfiguration = {
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      ...(environment.turn
+        ? [
+            {
+              urls: environment.turn.urls,
+              username: environment.turn.username,
+              credential: environment.turn.credential,
+            } as RTCIceServer,
+          ]
+        : []),
+    ],
   };
 
   constructor() {
@@ -60,6 +83,7 @@ export class CallService {
     this.peerId = target.id;
     this.peerName = target.name;
     this.callId = uid();
+    this.isPolite = false;
     this.statusSubject.next('outgoing');
     this.infoSubject.next({ id: target.id, name: target.name, mode });
     try {
@@ -75,6 +99,7 @@ export class CallService {
   async accept() {
     if (this.status !== 'incoming') return;
     this.statusSubject.next('active');
+    this.isPolite = true;
     try {
       await this.acquireMedia();
     } catch {
@@ -97,10 +122,35 @@ export class CallService {
     this.reset();
   }
 
+  toggleMute() {
+    const next = !this.mutedSubject.value;
+    this.mutedSubject.next(next);
+    if (this.localStream) {
+      this.localStream.getAudioTracks().forEach((t) => (t.enabled = !next));
+    }
+  }
+
+  toggleBoost() {
+    const next = !this.boostSubject.value;
+    this.boostSubject.next(next);
+    if (this.localStream) {
+      this.localStream.getAudioTracks().forEach((t) => {
+        try {
+          const settings = t.getSettings();
+          (t as any).applyConstraints?.({ autoGainControl: next });
+        } catch {
+          /* ignore */
+        }
+      });
+    }
+  }
+
   private async acquireMedia() {
     this.stopTracks();
-    const constraints: MediaStreamConstraints =
-      this.mode === 'video' ? { video: true, audio: true } : { video: false, audio: true };
+    const constraints: MediaStreamConstraints = {
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      ...(this.mode === 'video' ? { video: true } : {}),
+    };
     this.localStream = await navigator.mediaDevices.getUserMedia(constraints);
     this.localSubject.next(this.localStream);
   }
@@ -110,6 +160,9 @@ export class CallService {
     const pc = new RTCPeerConnection(this.iceConfig);
     this.pc = pc;
     this.pendingCandidates = [];
+    this.makingOffer = false;
+    this.ignoreOffer = false;
+    this.isSettingRemoteAnswerPending = false;
 
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
@@ -124,6 +177,24 @@ export class CallService {
       const stream = e.streams[0];
       if (stream) this.remoteSubject.next(stream);
     };
+    pc.onnegotiationneeded = () => {
+      this.negotiate();
+    };
+  }
+
+  private async negotiate() {
+    if (!this.pc) return;
+    try {
+      this.makingOffer = true;
+      await this.pc.setLocalDescription();
+      if (this.pc.localDescription?.type === 'offer') {
+        this.send({ kind: 'call-sdp', callId: this.callId, sdp: this.pc.localDescription });
+      }
+    } catch (err) {
+      console.error('negotiation error', err);
+    } finally {
+      this.makingOffer = false;
+    }
   }
 
   private handleSignal(msg: any) {
@@ -150,7 +221,7 @@ export class CallService {
         if (p.callId !== this.callId) return;
         this.statusSubject.next('active');
         this.createPeerConnection();
-        this.makeOffer();
+        this.negotiate();
         break;
       }
 
@@ -175,7 +246,7 @@ export class CallService {
 
       case 'call-sdp': {
         if (p.callId !== this.callId) return;
-        this.handleSdp(p.sdp).catch(() => {});
+        this.handleSdp(p.sdp).catch((err) => console.error('sdp error', err));
         break;
       }
 
@@ -194,23 +265,24 @@ export class CallService {
 
   private async handleSdp(sdp: RTCSessionDescriptionInit) {
     if (!this.pc) return;
-    await this.pc.setRemoteDescription(sdp);
+    const pc = this.pc;
+    const offerCollision = sdp.type === 'offer' && (this.makingOffer || pc.signalingState !== 'stable');
+    this.ignoreOffer = !this.isPolite && offerCollision;
+    if (this.ignoreOffer) return;
+
+    this.isSettingRemoteAnswerPending = sdp.type === 'answer';
+    await pc.setRemoteDescription(sdp);
     for (const c of this.pendingCandidates) {
-      await this.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+      await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
     }
     this.pendingCandidates = [];
+    this.isSettingRemoteAnswerPending = false;
+
     if (sdp.type === 'offer') {
-      const answer = await this.pc.createAnswer();
-      await this.pc.setLocalDescription(answer);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
       this.send({ kind: 'call-sdp', callId: this.callId, sdp: answer });
     }
-  }
-
-  private async makeOffer() {
-    if (!this.pc) return;
-    const offer = await this.pc.createOffer();
-    await this.pc.setLocalDescription(offer);
-    this.send({ kind: 'call-sdp', callId: this.callId, sdp: offer });
   }
 
   private send(payload: any) {
@@ -221,6 +293,8 @@ export class CallService {
     if (this.localStream) this.localStream.getTracks().forEach((t) => t.stop());
     this.localStream = undefined;
     this.localSubject.next(null);
+    this.mutedSubject.next(false);
+    this.boostSubject.next(false);
   }
 
   private closePc() {

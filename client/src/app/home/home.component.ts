@@ -2,6 +2,7 @@ import { Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { environment } from '../../environments/environment';
+import { ThemeService } from '../core/theme.service';
 
 @Component({
   selector: 'app-home',
@@ -12,6 +13,7 @@ import { environment } from '../../environments/environment';
 })
 export class HomeComponent {
   private readonly router = inject(Router);
+  readonly theme = inject(ThemeService);
 
   name = localStorage.getItem('rtc-name') ?? '';
   room = localStorage.getItem('rtc-room') ?? '';

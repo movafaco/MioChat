@@ -1,3 +1,41 @@
+:root {
+  --accent: #e94560;
+  --accent-soft: #e9456033;
+  --accent-glow: #e9456066;
+  --bg: #101524;
+  --bg-panel: #16213e;
+  --bg-elevated: #1a1a2e;
+  --bg-input: #1a1a2e;
+  --bg-input-focus: #0f3460;
+  --border: #24344d;
+  --text: #e8f1fa;
+  --text-muted: #9db2c6;
+  --danger: #f43f5e;
+  --success: #22c55e;
+  --mine: #0f3460;
+  --incoming: #2d2d44;
+  --shadow: rgba(0, 0, 0, 0.4);
+}
+
+[data-theme='light'] {
+  --accent: #d6336c;
+  --accent-soft: #d6336c22;
+  --accent-glow: #d6336c55;
+  --bg: #eef2f7;
+  --bg-panel: #ffffff;
+  --bg-elevated: #f4f7fb;
+  --bg-input: #f4f7fb;
+  --bg-input-focus: #e2ecff;
+  --border: #d7e0ea;
+  --text: #1c2733;
+  --text-muted: #5f7285;
+  --danger: #e11d48;
+  --success: #15803d;
+  --mine: #dbeafe;
+  --incoming: #eef2f7;
+  --shadow: rgba(28, 39, 51, 0.12);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -10,8 +48,9 @@ body {
 
 body {
   font-family: 'Vazirmatn', 'Segoe UI', Tahoma, 'Iranian Sans', sans-serif;
-  background: #101524;
-  color: #e8f1fa;
+  background: var(--bg);
+  color: var(--text);
+  transition: background 0.3s, color 0.3s;
 }
 
 input,

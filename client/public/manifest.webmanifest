@@ -1,0 +1,23 @@
+{
+  "name": "ساده‌چت",
+  "short_name": "ساده‌چت",
+  "description": "چت، تماس صوتی/تصویری، اشتراک صفحه و انتقال فایل روی WebRTC",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101524",
+  "theme_color": "#e94560",
+  "dir": "rtl",
+  "lang": "fa",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
