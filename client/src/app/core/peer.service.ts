@@ -128,14 +128,26 @@ export class PeerService {
       this.zone.run(() => this.updateState(id));
     };
     pc.ondatachannel = (e) => this.zone.run(() => this.setupChannel(id, e.channel));
+    pc.onnegotiationneeded = () => this.zone.run(() => this.negotiate(id));
 
     if (initiator) {
       const ch = pc.createDataChannel('rtc-chat', { ordered: true });
       this.setupChannel(id, ch);
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer))
-        .then(() => this.sendSignal('offer', id, { sdp: pc.localDescription }))
-        .catch((err) => console.error('offer create error', err));
+      this.negotiate(id);
+    }
+  }
+
+  /** ایجاد offer جدید؛ هم برای اتصال اولیه و هم برای renegotiation بعد از add/removeTrack */
+  private async negotiate(id: string) {
+    const pc = this.peers.get(id);
+    if (!pc || pc.signalingState !== 'stable') return;
+    try {
+      await pc.setLocalDescription();
+      if (pc.localDescription?.type === 'offer') {
+        this.sendSignal('offer', id, { sdp: pc.localDescription });
+      }
+    } catch (err) {
+      console.error('negotiation error', err);
     }
   }
 
