@@ -73,9 +73,21 @@ wss.on('connection', (ws) => {
         const roomId = msg.room || 'default';
         ws.room = roomId;
         ws.name = String(msg.name || 'anonymous').slice(0, 40);
+        ws.userId = String(msg.userId || ws.userId);
 
         if (!rooms.has(roomId)) rooms.set(roomId, new Map());
         const members = rooms.get(roomId);
+
+        // اتصال قبلیِ همین کاربر (مثلاً بعد از رفرش صفحه) را جایگزین کن
+        let existingWs = null;
+        for (const [id, member] of members) {
+          if (id === ws.userId) existingWs = member.ws;
+        }
+        if (existingWs && existingWs !== ws) {
+          members.delete(ws.userId);
+          existingWs.room = null;
+          broadcastToRoom(roomId, { type: 'user-left', user: ws.userId, at: Date.now() }, ws.userId);
+        }
 
         const joined = { id: ws.userId, name: ws.name };
         broadcastToRoom(roomId, { type: 'user-joined', user: joined }, ws.userId);

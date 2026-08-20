@@ -17,7 +17,8 @@ const CHROME =
 const WEB_PORT = 4300;
 const HOST = process.env.HOST || 'localhost';
 const SIGNAL_PORT = 8080;
-const ROOM = 'e2e-room';
+const SIGNAL_URL = process.env.SIGNAL_URL || `ws://${HOST}:${SIGNAL_PORT}`;
+const ROOM = process.env.E2E_ROOM || 'e2e-room';
 const TEST_FILE = path.join(os.tmpdir(), 'simplertc-test-file.txt');
 const DOWNLOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'simplertc-dl-'));
 
@@ -74,8 +75,8 @@ async function joinRoom(page, name, label) {
     const inp = document.querySelector('input[placeholder="wss://your-service.onrender.com"]');
     if (inp) inp.value = '';
   });
-  await page.type('input[placeholder="wss://your-service.onrender.com"]', `ws://${HOST}:${SIGNAL_PORT}`);
-  log(label + ' typed server url');
+  await page.type('input[placeholder="wss://your-service.onrender.com"]', SIGNAL_URL);
+  log(label + ' typed server url: ' + SIGNAL_URL);
   await waitFor(
     () =>
       page.evaluate(() => {
@@ -116,11 +117,13 @@ async function waitForP2p(page, peerName, label) {
 }
 
 async function startAll() {
-  signalProc = spawn('node', ['index.js'], {
-    cwd: path.join(ROOT, 'server'),
-    stdio: 'inherit',
-    env: { ...process.env, DEBUG: '1' },
-  });
+  if (!process.env.SIGNAL_URL) {
+    signalProc = spawn('node', ['index.js'], {
+      cwd: path.join(ROOT, 'server'),
+      stdio: 'inherit',
+      env: { ...process.env, DEBUG: '1' },
+    });
+  }
   webServer = await require('./static-server')(WEB_PORT);
 
   browser = await puppeteer.launch({
@@ -192,6 +195,22 @@ function finish(code, msg) {
   await waitForP2p(page1, 'سارا', 'علی');
   await waitForP2p(page2, 'علی', 'سارا');
   log('P2P DataChannel established in both directions');
+
+  // تست رفرش: علی صفحه را رفرش می‌کند و نباید رکورد تکراری ساخته شود
+  await page1.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+  log('علی reloaded page');
+  await waitFor(() => page1.evaluate(() => document.querySelector('.layout') !== null));
+  log('علی room UI loaded after reload');
+  // سارا هنوز علی را می‌بیند؛ مطمئن شویم رکورد علی در لیست سارا تکراری نیست
+  await waitFor(() =>
+    page2.evaluate(() => {
+      const items = [...document.querySelectorAll('.users-panel li')];
+      return items.filter((el) => el.textContent.includes('علی')).length === 1;
+    })
+  );
+  log('REFRESH TEST PASSED — no duplicate record for علی');
+  await waitForP2p(page2, 'علی', 'سارا-after-reload');
+  log('P2P re-established after reload');
 
   const chatText = 'سلام سارا! این تست است';
   await page1.click('.chat-input input');

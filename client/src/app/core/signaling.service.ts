@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { Subject } from 'rxjs';
+import { uid } from '../models/models';
 
 export interface MyInfo {
   id: string;
@@ -59,7 +60,7 @@ export class SignalingService {
       this.connected = true;
       this.reconnectAttempts = 0;
       this.stateSubject.next({ connected: true });
-      this.send({ type: 'join', room, name });
+      this.send({ type: 'join', room, name, userId: this.clientId() });
       this.startHeartbeat();
     };
 
@@ -115,6 +116,17 @@ export class SignalingService {
         this.ws.send(JSON.stringify({ type: 'ping' }));
       }
     }, this.heartbeatInterval);
+  }
+
+  /** شناسه پایدار کلاینت؛ با رفرش صفحه همان id حفظ می‌شود تا رکورد تکراری ساخته نشود */
+  private clientId(): string {
+    const key = 'rtc-client-id';
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+      id = uid();
+      sessionStorage.setItem(key, id);
+    }
+    return id;
   }
 
   private stopHeartbeat() {

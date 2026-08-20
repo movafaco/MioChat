@@ -50,7 +50,19 @@ export class RoomObject {
     switch (msg.type) {
       case 'join': {
         server.name = String(msg.name || 'anonymous').slice(0, 40);
-        const joined = { id: server.userId, name: server.name, online: true, lastSeen: Date.now() };
+        const userId = String(msg.userId || server.userId);
+
+        // اتصال قبلیِ همین کاربر (مثلاً بعد از رفرش صفحه) را جایگزین کن
+        const existing = this.findMemberWs(userId);
+        if (existing && existing !== server) {
+          this.members.delete(existing);
+          for (const ws of this.members.keys()) {
+            if (ws !== server) ws.send(JSON.stringify({ type: 'user-left', user: userId, at: Date.now() }));
+          }
+        }
+
+        server.userId = userId;
+        const joined = { id: userId, name: server.name, online: true, lastSeen: Date.now() };
         for (const ws of this.members.keys()) {
           if (ws !== server) ws.send(JSON.stringify({ type: 'user-joined', user: joined }));
         }
@@ -113,6 +125,10 @@ export class RoomObject {
       if (member.id === id) return ws;
     }
     return null;
+  }
+
+  findMemberWs(id) {
+    return this.findMember(id);
   }
 
   remove(server) {
