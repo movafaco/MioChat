@@ -138,6 +138,8 @@ async function startAll() {
       '--disable-features=WebRtcHideLocalIpsWithMdns',
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
+      '--enable-usermedia-screen-capturing',
+      '--auto-select-desktop-capture-source=Entire screen',
       '--autoplay-policy=no-user-gesture-required',
     ],
   });
@@ -236,6 +238,91 @@ function finish(code, msg) {
     page2.evaluate((t) => [...document.querySelectorAll('.msg-text')].some((el) => el.textContent === t), dmText)
   );
   log('DM TEST PASSED — private message received on page2');
+
+  // تست قفل اشتراک صفحه: نفر اول شروع می‌کند و دکمه نفر دوم غیرفعال می‌شود
+  try {
+    // در headless، getDisplayMedia واقعی در دسترس نیست؛ با یک stream جعلی جایگزین می‌کنیم
+    await page1.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'red';
+      ctx.fillRect(0, 0, 320, 180);
+      const fakeStream = canvas.captureStream(10);
+      Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+        value: () => Promise.resolve(fakeStream),
+        configurable: true,
+      });
+    });
+    const shareButtons = await page1.$$('.tools-panel button');
+    let clickedText = '';
+    for (const b of shareButtons) {
+      const txt = await b.evaluate((el) => el.textContent);
+      if (txt.includes('اشتراک کل صفحه')) {
+        clickedText = txt;
+        await b.click();
+        break;
+      }
+    }
+    log('علی clicked share button: ' + clickedText);
+    await waitFor(() =>
+      page1.evaluate(() => {
+        const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('قطع اشتراک صفحه'));
+        return btn !== undefined;
+      })
+    ).catch(async (e) => {
+      const err = await page1.evaluate(async () => {
+        const banner = document.querySelector('.banner.error');
+        let direct = 'not-run';
+        try {
+          const s = await navigator.mediaDevices.getDisplayMedia({ video: true });
+          direct = 'ok tracks=' + s.getVideoTracks().length;
+        } catch (ex) {
+          direct = 'ERR: ' + ex.message;
+        }
+        return { banner: banner?.textContent, direct };
+      });
+      console.log('[e2e] page1 state:', JSON.stringify(err));
+      await dumpPage(page1, 'page1-after-share');
+      throw e;
+    });
+    log('علی screen share active on page1');
+    await waitFor(() =>
+      page2.evaluate(() => {
+        const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('کاربر دیگری در حال اشتراک است'));
+        return btn && btn.disabled;
+      })
+    );
+    log('SCREEN SHARE LOCK TEST PASSED — page2 share button disabled while page1 is sharing');
+
+    // بزرگنمایی صفحه اشتراک‌گذاری‌شده
+    await waitFor(() =>
+      page2.evaluate(() => document.querySelectorAll('.remote-video video').length > 0)
+    );
+    await page2.click('.enlarge-btn');
+    await waitFor(() => page2.evaluate(() => document.querySelector('.enlarge-window') !== null));
+    log('ENLARGE TEST PASSED — remote screen enlarged on page2');
+    await page2.click('.enlarge-header .leave');
+    await waitFor(() => page2.evaluate(() => document.querySelector('.enlarge-window') === null));
+    log('ENLARGE CLOSE TEST PASSED');
+
+    // پایان اشتراک نفر اول؛ دکمه نفر دوم دوباره فعال می‌شود
+    await page1.evaluate(() => {
+      const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('قطع اشتراک صفحه'));
+      if (btn) btn.click();
+    });
+    await waitFor(() =>
+      page2.evaluate(() => {
+        const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('اشتراک کل صفحه'));
+        return btn && !btn.disabled;
+      })
+    );
+    log('SCREEN SHARE UNLOCK TEST PASSED — page2 share button re-enabled after page1 stops');
+  } catch (e) {
+    await dumpPage(page2, 'page2-after-screen-share');
+    throw e;
+  }
 
   const fileInput = await page1.$('#file-input');
   await fileInput.uploadFile(TEST_FILE);

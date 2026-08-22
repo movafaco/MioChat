@@ -83,6 +83,9 @@ export class RoomComponent implements OnInit, OnDestroy {
   micMuted = false;
   audioBoost = false;
 
+  remoteSharing = false;
+  enlargedVideo: RemoteVideo | null = null;
+
   wbOpen = false;
   wbColor = '#e94560';
   wbWidth = 4;
@@ -141,6 +144,11 @@ export class RoomComponent implements OnInit, OnDestroy {
     this.subs.push(
       this.screenShare.sharing$.subscribe((s) => {
         if (!s) this.localScreenStream = null;
+      })
+    );
+    this.subs.push(
+      this.screenShare.remoteSharing$.subscribe((r) => {
+        this.remoteSharing = r;
       })
     );
     this.subs.push(
@@ -261,12 +269,16 @@ export class RoomComponent implements OnInit, OnDestroy {
     this.error = '';
     if (this.screenShare.sharing) {
       this.screenShare.stop();
-    } else {
-      try {
-        this.localScreenStream = await this.screenShare.start();
-      } catch {
-        this.error = 'برای اشتراک صفحه به HTTPS یا localhost نیاز است (سرور را با --ssl اجرا کنید).';
-      }
+      return;
+    }
+    if (this.remoteSharing) {
+      this.error = 'کاربر دیگری در حال اشتراک صفحه است؛ تا پایان اشتراک او صبر کنید.';
+      return;
+    }
+    try {
+      this.localScreenStream = await this.screenShare.start();
+    } catch (e) {
+      this.error = (e as Error).message || 'برای اشتراک صفحه به HTTPS یا localhost نیاز است (سرور را با --ssl اجرا کنید).';
     }
   }
 
@@ -274,6 +286,10 @@ export class RoomComponent implements OnInit, OnDestroy {
     this.error = '';
     if (this.screenShare.sharing) {
       this.screenShare.stop();
+      return;
+    }
+    if (this.remoteSharing) {
+      this.error = 'کاربر دیگری در حال اشتراک صفحه است؛ تا پایان اشتراک او صبر کنید.';
       return;
     }
     try {
@@ -287,6 +303,14 @@ export class RoomComponent implements OnInit, OnDestroy {
     } catch {
       this.error = 'انتخاب تب لغو شد یا پشتیبانی نمی‌شود.';
     }
+  }
+
+  enlargeVideo(v: RemoteVideo) {
+    this.enlargedVideo = v;
+  }
+
+  closeEnlarged() {
+    this.enlargedVideo = null;
   }
 
   startCall(target: RoomUser, mode: 'audio' | 'video') {

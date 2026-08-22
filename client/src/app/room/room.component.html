@@ -153,10 +153,14 @@
 
         <div class="tool-card">
           <h3>🖥 اشتراک صفحه</h3>
-          <button (click)="toggleScreen()">
-            {{ screenShare.sharing ? 'قطع اشتراک صفحه' : 'اشتراک کل صفحه' }}
+          <button (click)="toggleScreen()" [disabled]="remoteSharing">
+            @if (remoteSharing) {
+              کاربر دیگری در حال اشتراک است…
+            } @else {
+              {{ screenShare.sharing ? 'قطع اشتراک صفحه' : 'اشتراک کل صفحه' }}
+            }
           </button>
-          <button (click)="shareTab()">
+          <button (click)="shareTab()" [disabled]="remoteSharing">
             {{ screenShare.sharing ? 'قطع' : 'اشتراک تب/پنجره خاص' }}
           </button>
           @if (localScreenStream) {
@@ -166,7 +170,10 @@
             @for (v of remoteVideos; track v.peerId) {
               <div class="remote-video">
                 <video [srcObject]="v.stream" autoplay playsinline></video>
-                <span>صفحه: {{ v.name }}</span>
+                <span>
+                  صفحه: {{ v.name }}
+                  <button class="enlarge-btn" (click)="enlargeVideo(v)">⛶ بزرگ</button>
+                </span>
               </div>
             }
           </div>
@@ -276,6 +283,19 @@
           (pointermove)="wbPointerMove($event)"
           (pointerup)="wbPointerUp($event)"
         ></canvas>
+      </div>
+    </div>
+  }
+
+  <!-- بزرگنمایی صفحه اشتراک‌گذاری‌شده -->
+  @if (enlargedVideo) {
+    <div class="wb-overlay" (click)="closeEnlarged()">
+      <div class="enlarge-window" (click)="$event.stopPropagation()">
+        <div class="enlarge-header">
+          <span>صفحه: {{ enlargedVideo.name }}</span>
+          <button class="leave" (click)="closeEnlarged()">✕ بستن</button>
+        </div>
+        <video class="enlarge-video" [srcObject]="enlargedVideo.stream" autoplay playsinline></video>
       </div>
     </div>
   }
