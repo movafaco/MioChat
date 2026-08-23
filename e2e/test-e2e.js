@@ -173,6 +173,10 @@ function finish(code, msg) {
 
   const content = 'SimpleRTC file transfer test ' + Date.now() + '\n' + 'X'.repeat(500 * 1024);
   fs.writeFileSync(TEST_FILE, content);
+  // پاکسازی دانلودهای قبلی
+  for (const f of fs.readdirSync(DOWNLOAD_DIR)) {
+    fs.rmSync(path.join(DOWNLOAD_DIR, f), { force: true });
+  }
   log('Test file ready (' + (content.length / 1024).toFixed(0) + ' KB)');
 
   await startAll();
@@ -198,6 +202,66 @@ function finish(code, msg) {
   await waitForP2p(page2, 'علی', 'سارا');
   log('P2P DataChannel established in both directions');
 
+  // انتقال فایل (بلافاصله بعد از P2P اولیه، قبل از رفرش تا datachannel پایدار باشد)
+  await (async () => {
+    const fileInput = await page1.$('#file-input');
+    await fileInput.uploadFile(TEST_FILE);
+    const btnInfo = await page1.$eval('.tool-card .file-row:last-of-type button', (b) => ({ disabled: b.disabled, text: b.textContent }));
+    log('file button state: ' + JSON.stringify(btnInfo));
+    await page1.evaluate(() => {
+      const cards = [...document.querySelectorAll('.tool-card')];
+      const fileCard = cards.find((c) => c.textContent.includes('انتقال فایل'));
+      const btn = fileCard.querySelector('.file-row button');
+      if (btn) btn.click();
+    });
+    log('File send triggered');
+
+    try {
+      await waitFor(() =>
+        page2.evaluate(() => document.querySelectorAll('.transfers .transfer').length > 0)
+      );
+      log('page2 has transfer entries');
+      await waitFor(
+        () => page2.evaluate(() => [...document.querySelectorAll('.transfers .transfer-head')].some((el) => el.textContent.includes('انجام شد'))),
+        15000
+      );
+      log('page2 transfer completed');
+    } catch (e) {
+      const s1 = await page1.evaluate(() => {
+        const dbg = window.rtcDebug ? window.rtcDebug() : null;
+        return {
+          transfers: [...document.querySelectorAll('.transfers .transfer-head')].map((el) => el.textContent),
+          states: dbg?.states,
+        };
+      });
+      console.log('[e2e] page1 transfer state:', JSON.stringify(s1));
+      await dumpPage(page2, 'page2-after-file');
+      throw e;
+    }
+
+    let receivedPath = null;
+    try {
+      await waitFor(() => {
+        const files = fs.readdirSync(DOWNLOAD_DIR).filter((f) => !f.endsWith('.crdownload'));
+        return files.length ? files[0] : null;
+      }, 15000);
+      const file = fs.readdirSync(DOWNLOAD_DIR).find((f) => !f.endsWith('.crdownload'));
+      receivedPath = path.join(DOWNLOAD_DIR, file);
+      log('Download file found: ' + file);
+    } catch (e) {
+      console.error('[e2e] No file appeared in DOWNLOAD_DIR:', DOWNLOAD_DIR);
+      await dumpPage(page2, 'page2-after-file');
+      throw e;
+    }
+
+    const received = fs.readFileSync(receivedPath, 'utf8');
+    if (received !== content) {
+      console.error('Mismatch!', { expectedLen: content.length, gotLen: received.length });
+      finish(1, 'FILE TEST FAILED');
+    }
+    log('FILE TEST PASSED — content matches exactly');
+  })();
+
   // تست رفرش: علی صفحه را رفرش می‌کند و نباید رکورد تکراری ساخته شود
   await page1.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
   log('علی reloaded page');
@@ -213,6 +277,11 @@ function finish(code, msg) {
   log('REFRESH TEST PASSED — no duplicate record for علی');
   await waitForP2p(page2, 'علی', 'سارا-after-reload');
   log('P2P re-established after reload');
+  const p1host = await page1.evaluate(() => {
+    const b = [...document.querySelectorAll('.badge')].find((el) => el.textContent.includes('میزبان'));
+    return b ? b.textContent : 'none';
+  });
+  log('page1 host badge after reload: ' + p1host);
 
   const chatText = 'سلام سارا! این تست است';
   await page1.click('.chat-input input');
@@ -324,47 +393,62 @@ function finish(code, msg) {
     throw e;
   }
 
-  const fileInput = await page1.$('#file-input');
-  await fileInput.uploadFile(TEST_FILE);
-  await page1.click('.file-row button');
-  log('File send triggered');
-
+  // تست کنترل جلسه: قفل اتاق، دست بلند، پایان جلسه
   try {
+    // علی (میزبان) اتاق را قفل می‌کند
+    await page1.evaluate(() => {
+      const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('قفل اتاق'));
+      if (btn) btn.click();
+    });
+    const lockState = await page1.evaluate(() => {
+      const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('قفل اتاق') || el.textContent.includes('باز کردن اتاق'));
+      const hostBadge = [...document.querySelectorAll('.badge')].find((el) => el.textContent.includes('میزبان'));
+      return btn ? btn.textContent + '|disabled=' + btn.disabled + '|hostBadge=' + (hostBadge ? hostBadge.textContent : 'none') : 'not-found';
+    });
+    log('page1 lock button now: ' + lockState);
     await waitFor(() =>
-      page2.evaluate(() => document.querySelectorAll('.transfers .transfer').length > 0)
+      page2.evaluate(() => {
+        const b = [...document.querySelectorAll('.badge')].find((el) => el.textContent.includes('قفل'));
+        return !!b;
+      })
     );
-    log('page2 has transfer entries');
-    await waitFor(
-      () => page2.evaluate(() => [...document.querySelectorAll('.transfers .transfer-head')].some((el) => el.textContent.includes('انجام شد'))),
-      15000
+    log('ROOM LOCK TEST PASSED — page2 sees lock badge');
+
+    // دست بلند توسط سارا؛ علی ببیند
+    await page2.evaluate(() => {
+      const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('دست بلند'));
+      if (btn) btn.click();
+    });
+    await waitFor(() =>
+      page1.evaluate(() => {
+        const b = [...document.querySelectorAll('.hands-list .badge')].some((el) => el.textContent.includes('سارا'));
+        return b;
+      })
     );
-    log('page2 transfer completed');
+    log('RAISE HAND TEST PASSED — page1 sees سارا hand raised');
+
+    // سارا اتاق را باز کند؟ نباید — چون میزبان نیست (دکمه غیرفعال است)
+    const sarahLockDisabled = await page2.evaluate(() => {
+      const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('قفل اتاق') || el.textContent.includes('باز کردن اتاق'));
+      return btn ? btn.disabled : true;
+    });
+    if (!sarahLockDisabled) throw new Error('سارا (غیرمیزبان) نباید بتواند قفل را تغییر دهد');
+    log('HOST ONLY TEST PASSED — non-host cannot change lock');
+
+    // پایان جلسه توسط علی
+    await page1.evaluate(() => {
+      const btn = [...document.querySelectorAll('.tools-panel button')].find((el) => el.textContent.includes('پایان جلسه'));
+      if (btn) btn.click();
+    });
+    await waitFor(() =>
+      page2.evaluate(() => location.pathname === '/' || location.pathname.includes('home'))
+    );
+    log('END MEETING TEST PASSED — page2 redirected to home');
   } catch (e) {
-    await dumpPage(page2, 'page2-after-file');
+    await dumpPage(page2, 'page2-after-meeting-controls');
     throw e;
   }
 
-  let receivedPath = null;
-  try {
-    await waitFor(() => {
-      const files = fs.readdirSync(DOWNLOAD_DIR).filter((f) => !f.endsWith('.crdownload'));
-      return files.length ? files[0] : null;
-    }, 15000);
-    const file = fs.readdirSync(DOWNLOAD_DIR).find((f) => !f.endsWith('.crdownload'));
-    receivedPath = path.join(DOWNLOAD_DIR, file);
-    log('Download file found: ' + file);
-  } catch (e) {
-    console.error('[e2e] No file appeared in DOWNLOAD_DIR:', DOWNLOAD_DIR);
-    await dumpPage(page2, 'page2-after-file');
-    throw e;
-  }
-
-  const received = fs.readFileSync(receivedPath, 'utf8');
-  if (received !== content) {
-    console.error('Mismatch!', { expectedLen: content.length, gotLen: received.length });
-    finish(1, 'FILE TEST FAILED');
-  }
-  log('FILE TEST PASSED — content matches exactly');
   finish(0, 'ALL E2E TESTS PASSED');
 })().catch((e) => {
   console.error('[e2e] FAILED:', e && e.stack ? e.stack : e);

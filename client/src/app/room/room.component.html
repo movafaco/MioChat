@@ -8,6 +8,8 @@
       <button class="theme-btn" (click)="theme.toggle()" title="تغییر حالت شب/روز">
         {{ theme.theme === 'dark' ? '🌙' : '☀️' }}
       </button>
+      <button class="theme-btn" (click)="copyInviteLink()" title="کپی لینک دعوت">🔗</button>
+      <span id="invite-hint" class="invite-hint"></span>
       <span class="dot" [class.ok]="connected"></span>
       {{ connected ? (connecting ? 'در حال اتصال…' : 'متصل') : 'قطع' }}
     </div>
@@ -134,6 +136,40 @@
 
       <!-- ابزارها -->
       <aside class="panel tools-panel">
+        <div class="tool-card">
+          <h3>👥 مدیریت جلسه</h3>
+          <div class="meeting-badges">
+            @if (isHost) {
+              <span class="badge host">👑 میزبان</span>
+            }
+            @if (roomLocked) {
+              <span class="badge locked">🔒 قفل</span>
+            }
+            @if (handRaised) {
+              <span class="badge hand">✋ دست شما بالا</span>
+            }
+          </div>
+          <div class="file-row">
+            <button (click)="toggleLock()" [disabled]="!isHost">
+              {{ roomLocked ? '🔓 باز کردن اتاق' : '🔒 قفل اتاق' }}
+            </button>
+            <button (click)="muteAll()" [disabled]="!isHost" title="سکوت همه">🔇 سکوت همه</button>
+          </div>
+          <div class="file-row">
+            <button (click)="toggleHand()">
+              {{ handRaised ? '✋ دست پایین' : '✋ دست بلند' }}
+            </button>
+            <button class="hangup" (click)="endMeeting()" [disabled]="!isHost">پایان جلسه</button>
+          </div>
+          @if (hands.length) {
+            <div class="hands-list">
+              @for (h of hands; track h.userId) {
+                <span class="badge hand">✋ {{ h.name }}</span>
+              }
+            </div>
+          }
+        </div>
+
         <div class="tool-card">
           <h3>🎨 تم</h3>
           <button class="theme-btn" (click)="theme.toggle()">

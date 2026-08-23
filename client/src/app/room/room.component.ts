@@ -11,6 +11,7 @@ import { ScreenShareService } from '../core/screen-share.service';
 import { CallService, CallerInfo, CallStatus } from '../core/call.service';
 import { ThemeService } from '../core/theme.service';
 import { WhiteboardService } from '../core/whiteboard.service';
+import { MeetingService, HandRaised } from '../core/meeting.service';
 import { ChatEntry, Transfer, UserInfo, WbAction, uid } from '../models/models';
 
 @Directive({ selector: 'video[srcObject]', standalone: true })
@@ -52,6 +53,7 @@ export class RoomComponent implements OnInit, OnDestroy {
   readonly screenShare = inject(ScreenShareService);
   readonly call = inject(CallService);
   readonly theme = inject(ThemeService);
+  readonly meeting = inject(MeetingService);
   private readonly whiteboard = inject(WhiteboardService);
 
   name = '';
@@ -85,6 +87,11 @@ export class RoomComponent implements OnInit, OnDestroy {
 
   remoteSharing = false;
   enlargedVideo: RemoteVideo | null = null;
+
+  roomLocked = false;
+  isHost = false;
+  handRaised = false;
+  hands: HandRaised[] = [];
 
   wbOpen = false;
   wbColor = '#e94560';
@@ -173,6 +180,49 @@ export class RoomComponent implements OnInit, OnDestroy {
     this.subs.push(this.theme.theme$.subscribe());
     this.subs.push(this.theme.accent$.subscribe());
     this.subs.push(this.whiteboard.actions$.subscribe((a) => this.applyWbAction(a)));
+    this.subs.push(
+      this.meeting.locked$.subscribe((l) => {
+        this.roomLocked = l;
+      })
+    );
+    this.subs.push(
+      this.meeting.isHost$.subscribe((h) => {
+        this.isHost = h;
+      })
+    );
+    this.subs.push(
+      this.meeting.hands$.subscribe((hands) => {
+        this.hands = [...hands.values()];
+      })
+    );
+    this.subs.push(
+      this.meeting.ended$.subscribe(() => {
+        this.error = 'میزبان جلسه را پایان داد.';
+        setTimeout(() => {
+          this.screenShare.stop();
+          this.call.hangup();
+          this.peer.leave();
+          this.signaling.disconnect();
+          this.router.navigate(['/']);
+        }, 1500);
+      })
+    );
+    this.subs.push(
+      this.meeting.denied$.subscribe(() => {
+        this.error = 'اتاق قفل است و ورود شما رد شد.';
+        setTimeout(() => {
+          this.signaling.disconnect();
+          this.router.navigate(['/']);
+        }, 1500);
+      })
+    );
+    this.subs.push(
+      this.meeting.muteAllRequest$.subscribe(() => {
+        if (this.call.status === 'active' && !this.micMuted) {
+          this.call.toggleMute();
+        }
+      })
+    );
 
     await this.connect();
   }
@@ -347,6 +397,41 @@ export class RoomComponent implements OnInit, OnDestroy {
 
   callBusy() {
     return this.callStatus !== 'idle';
+  }
+
+  toggleLock() {
+    this.meeting.lock(!this.roomLocked);
+  }
+
+  muteAll() {
+    this.meeting.muteAll();
+    if (this.call.status === 'active' && !this.micMuted) {
+      this.call.toggleMute();
+    }
+  }
+
+  toggleHand() {
+    this.handRaised = !this.handRaised;
+    this.meeting.raiseHand(this.handRaised, this.name);
+  }
+
+  endMeeting() {
+    this.meeting.endMeeting();
+  }
+
+  copyInviteLink() {
+    const url = new URL(location.origin);
+    url.searchParams.set('room', this.room);
+    url.searchParams.set('server', this.server);
+    navigator.clipboard?.writeText(url.toString()).then(
+      () => {
+        this.error = '';
+        this.error = '';
+        const hint = document.getElementById('invite-hint');
+        if (hint) hint.textContent = 'لینک دعوت کپی شد ✅';
+      },
+      () => {}
+    );
   }
 
   openWb() {

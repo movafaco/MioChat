@@ -20,6 +20,11 @@ export class HomeComponent {
   serverUrl = localStorage.getItem('rtc-server') ?? '';
 
   constructor() {
+    const q = new URLSearchParams(location.search);
+    if (q.get('room')) this.room = q.get('room')!;
+    if (q.get('server')) this.serverUrl = q.get('server')!;
+    if (q.get('name')) this.name = q.get('name')!;
+
     if (environment.signalingUrl) {
       this.serverUrl = this.serverUrl || environment.signalingUrl;
     } else {

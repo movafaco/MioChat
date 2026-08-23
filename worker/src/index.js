@@ -18,8 +18,11 @@ export default {
 
 export class RoomObject {
   constructor(state, env) {
+    this.state = state;
     this.roomName = state.id.name;
     this.members = new Map();
+    this.hostId = null;
+    this.locked = false;
   }
 
   async fetch(request) {
@@ -38,6 +41,12 @@ export class RoomObject {
     server.addEventListener('error', () => this.remove(server));
   }
 
+  broadcastAll(msg, exceptWs) {
+    for (const ws of this.members.keys()) {
+      if (ws !== exceptWs) ws.send(JSON.stringify(msg));
+    }
+  }
+
   onMessage(server, event) {
     let msg;
     try {
@@ -52,13 +61,48 @@ export class RoomObject {
         server.name = String(msg.name || 'anonymous').slice(0, 40);
         const userId = String(msg.userId || server.userId);
 
+        // hostId و میزبان پایدار را از حافظه پایدار بازیابی کن
+        if (this.hostId === null) {
+          this.hostId = this.state.storage?.getSync?.('hostId') ?? null;
+        }
+        const persistentHost = this.state.storage?.getSync?.('persistentHost') ?? null;
+
         // اتصال قبلیِ همین کاربر (مثلاً بعد از رفرش صفحه) را جایگزین کن
         const existing = this.findMemberWs(userId);
         if (existing && existing !== server) {
+          existing.replaced = true;
           this.members.delete(existing);
           for (const ws of this.members.keys()) {
             if (ws !== server) ws.send(JSON.stringify({ type: 'user-left', user: userId, at: Date.now() }));
           }
+        }
+
+        // اگر اتاق خالی بود یا این کاربر میزبان پایدار است، میزبان بماند
+        if (this.members.size === 0) {
+          this.hostId = userId;
+          this.state.storage?.put?.('hostId', userId);
+          if (persistentHost === null) {
+            this.state.storage?.put?.('persistentHost', userId);
+          }
+        } else if (userId === persistentHost) {
+          if (this.hostId !== userId) {
+            this.hostId = userId;
+            this.state.storage?.put?.('hostId', userId);
+            this.broadcastAll({ type: 'host-changed', host: this.hostId });
+          }
+        } else if (this.hostId === null) {
+          this.hostId = userId;
+          this.state.storage?.put?.('hostId', userId);
+          if (persistentHost === null) {
+            this.state.storage?.put?.('persistentHost', userId);
+          }
+        }
+
+        // اگر قفل است و میزبان نیست، اجازه ورود نده
+        if (this.locked && this.hostId !== userId) {
+          server.send(JSON.stringify({ type: 'join-denied', reason: 'locked' }));
+          server.close();
+          return;
         }
 
         server.userId = userId;
@@ -72,6 +116,8 @@ export class RoomObject {
           user: joined,
           users: [...this.members.values()],
           room: msg.room || this.roomName,
+          host: this.hostId,
+          locked: this.locked,
         }));
         break;
       }
@@ -97,6 +143,32 @@ export class RoomObject {
             }
           }
         }
+        break;
+      }
+
+      case 'lock': {
+        if (server.userId !== this.hostId) break;
+        this.locked = Boolean(msg.locked);
+        this.broadcastAll({ type: 'room-locked', locked: this.locked });
+        break;
+      }
+
+      case 'host': {
+        if (server.userId !== this.hostId) break;
+        const target = this.findMember(msg.to);
+        if (target) {
+          this.hostId = msg.to;
+          this.state.storage?.put?.('hostId', this.hostId);
+          this.broadcastAll({ type: 'host-changed', host: this.hostId });
+        }
+        break;
+      }
+
+      case 'broadcast': {
+        this.broadcastAll(
+          { type: 'broadcast', from: server.userId, fromName: server.name, payload: msg.payload },
+          server
+        );
         break;
       }
 
@@ -138,6 +210,18 @@ export class RoomObject {
     const at = Date.now();
     for (const ws of this.members.keys()) {
       ws.send(JSON.stringify({ type: 'user-left', user: member.id, at }));
+    }
+    // اگر میزبان خارج شد (و جایگزین نشده)، اولین عضو باقی‌مانده میزبان می‌شود
+    if (!server.replaced && this.hostId === member.id && this.members.size > 0) {
+      const nextHost = [...this.members.values()][0];
+      this.hostId = nextHost.id;
+      this.state.storage?.put?.('hostId', this.hostId);
+      this.broadcastAll({ type: 'host-changed', host: this.hostId });
+    }
+    if (this.members.size === 0) {
+      this.hostId = null;
+      this.locked = false;
+      this.state.storage?.delete?.('hostId');
     }
   }
 }
